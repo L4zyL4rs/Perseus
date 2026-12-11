@@ -1,5 +1,9 @@
 #version 450
 
+#ifndef PERSEUS_MAX_SHADOW_MAPS_2D
+#error "PERSEUS_MAX_SHADOW_MAPS_2D must be provided by CMake"
+#endif
+
 struct LightSource {
   vec4 pos;
   vec4 col;

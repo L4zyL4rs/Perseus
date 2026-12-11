@@ -5,6 +5,16 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Engine constexpr
+set(PERSEUS_MAX_SHADOW_MAPS_2D
+    4
+    CACHE STRING
+    "Maximum number of simultaneuously bound shadow maps; One shadow may need multiple shadow maps")
+
+if(PERSEUS_MAX_SHADOW_MAPS_2D LESS 1)
+  message(FATAL_ERROR "PERSEUS_MAX_SHADOW_MAPS_2D must be at least 1")
+endif()
+
 add_subdirectory(renderer)
 
 file(COPY
@@ -50,13 +60,17 @@ foreach(SHADER ${SHADER_SOURCES})
         set(STAGE_SUFFIX "Geom")
     endif()
 
-    set(SPV "${SHADER_BINARY_DIR}/${SHADER_NAME}${STAGE_SUFFIX}.spv")
+    set(SPIRV_OUTPUT "${SHADER_BINARY_DIR}/${SHADER_NAME}${STAGE_SUFFIX}.spv")
 
     add_custom_command(
-        OUTPUT ${SPV}
+        OUTPUT ${SPIRV_OUTPUT}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_BINARY_DIR}
-        COMMAND ${GLSLC} ${SHADER} -o ${SPV}
+        COMMAND "${GLSLC}" 
+                "${SHADER}" 
+                "-DPERSEUS_MAX_SHADOW_MAPS_2D=${PERSEUS_MAX_SHADOW_MAPS_2D}"
+                -o "${SPIRV_OUTPUT}"
         DEPENDS ${SHADER}
+        COMMENT "Compiling shader ${SHADER}"
         VERBATIM
     )
 
@@ -74,6 +88,7 @@ target_include_directories(components INTERFACE include/components)
 
 add_library(systems INTERFACE)
 target_include_directories(systems INTERFACE include/systems)
+target_compile_definitions(VulkanRenderer PUBLIC PERSEUS_MAX_SHADOW_MAPS_2D=${PERSEUS_MAX_SHADOW_MAPS_2D})
 target_link_libraries(systems INTERFACE ecs VulkanRenderer components)
 
 add_library(scheduler INTERFACE)

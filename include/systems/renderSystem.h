@@ -42,7 +42,7 @@ public:
         new std::vector<ecs::EntityBuilder>;
     window.tick();
     gatherFrameRenderInfo();
-    frameManager.draw(renderInfo);
+    frameManager.draw2(renderInfo);
 
     return commands;
   }
@@ -369,7 +369,7 @@ private:
   }
 
   void updateDiagnostics() {
-    std::string text = "Frame " + std::to_string(frameManager.currentFrame);
+    std::string text = "Frame " + std::to_string(frameManager.scheduler.currentFrame);
     entityManager.getComponent<TextElement128>(diagnostics).change(text);
   }
 

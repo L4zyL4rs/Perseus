@@ -13,23 +13,19 @@ FrameManager::FrameManager(Swapchain *s)
       context(swapchain->context),
       window(context->window),
       pipelineManager(context, swapchain),
-      commandPool(context),
-      MAX_FRAMES_IN_FLIGHT(2),
-      descriptorAllocator(context, MAX_OBJECTS, &MAX_FRAMES_IN_FLIGHT),
-      assetManager(context, &commandPool, &descriptorAllocator),
-      objectManager(&descriptorAllocator, &pipelineManager, &commandPool,
-                    &assetManager, &MAX_FRAMES_IN_FLIGHT),
+      scheduler(*context, *swapchain, swapchain->imageManager),
+      descriptorAllocator(context, MAX_OBJECTS, &scheduler.MAX_FRAMES_IN_FLIGHT),
+      assetManager(context, &scheduler.commandPool, &descriptorAllocator),
+      objectManager(&descriptorAllocator, &pipelineManager, &scheduler.commandPool,
+                    &assetManager, &scheduler.MAX_FRAMES_IN_FLIGHT),
       fontRenderer(context, &descriptorAllocator, &pipelineManager,
-                   &assetManager, &commandPool),
+                   &assetManager, &scheduler.commandPool),
       imageManager(swapchain->imageManager),
       meshPass(imageManager),
       skyPass(imageManager),
       shadowPass(imageManager),
       sceneState(descriptorAllocator)
-
 {
-  createCommandBuffers();
-  createSyncObjects();
   assetManager.createBuffers();
   setupRenderpasses();
   MAIN_LOOP_RUNNING = true;
@@ -45,205 +41,53 @@ void FrameManager::cleanup() {
   objectManager.cleanup();
   fontRenderer.cleanup();
   vkDestroySampler(context->device, shadowSampler, nullptr); 
-
-  for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-    vkDestroySemaphore(context->device, imageAvailableSemaphores[i], nullptr);
-    vkDestroySemaphore(context->device, renderFinishedSemaphores[i], nullptr);
-    vkDestroyFence(context->device, inFlightFences[i], nullptr);
-  }
 }
 
-void FrameManager::createCommandBuffers() {
-  commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-
-  VkCommandBufferAllocateInfo allocInfo{};
-  allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  allocInfo.commandPool = commandPool.get();
-  allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  allocInfo.commandBufferCount = (uint32_t)commandBuffers.size();
-
-  if (vkAllocateCommandBuffers(context->device, &allocInfo,
-                               commandBuffers.data()) != VK_SUCCESS) {
-    throw std::runtime_error("failed to allocate command buffers!");
-  }
-}
-
-void FrameManager::recordCommandBuffer(VkCommandBuffer commandBuffer,
-                                       uint32_t imageIndex) {
-  VkCommandBufferBeginInfo beginInfo{};
-  beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  beginInfo.flags = 0;                  // Optional
-  beginInfo.pInheritanceInfo = nullptr; // Optional
-  if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
-    throw std::runtime_error("failed to begin recording command buffer!");
-  }
-  //std::cout << "Current frame: " << currentFrame
-  //          << "\nImage Index: " << imageIndex << "\n";
-  // transitionLayoutRender(imageIndex);
-
-  transitionLayoutRender(imageIndex);
-  
-  shadowPass.execute(commandBuffer, pipelineManager);
-  imageManager.sync(commandBuffer, shadow, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-  skyPass.execute(commandBuffer, pipelineManager);
-  meshPass.execute(commandBuffer, pipelineManager);
-
-  resolve(commandBuffer, imageIndex);
-
-  // transitionLayoutPresent(imageIndex);
-
-  // std::cout << "Command buffer error " << vkEndCommandBuffer(commandBuffer)
-  // << "\n";
-
-  if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
-    throw std::runtime_error("failed to record command buffer!");
-  }
-}
-
-void FrameManager::draw(FrameRenderInfo& renderInfo) {
-  //meshPass.setDrawItems(&renderInfo.meshItems);
-
-  //std::cout << "Found extent of " << swapchain->extent.height << " x "
-  //          << swapchain->extent.width << "\n";
-
-  vkWaitForFences(context->device, 1, &inFlightFences[currentFrame], VK_TRUE,
-                  UINT64_MAX);
-
-  uint32_t imageIndex; // SPECIFIES WHICH IMAGE IS DRAWN TO AND PRESENTED
-  VkResult result = vkAcquireNextImageKHR(
-      context->device, swapchain->swapChain, UINT64_MAX,
-      imageAvailableSemaphores[currentFrame], VK_NULL_HANDLE, &imageIndex);
-
-  if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-    std::cout << "Recreating Swapchain!\n";
-    swapchain->recreateSwapChain();
-    imageManager.recreateSwapchain();
+void FrameManager::draw2(FrameRenderInfo& info) {
+  // Swapchain might need recreation, draw will cancel here
+  std::optional<FrameInfo> frame = scheduler.begin();
+  if(!frame) {
     return;
-  } else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
-    throw std::runtime_error("failed to acquire swap chain image!");
   }
 
-  sceneState.setCamera(renderInfo.camPos, renderInfo.camUp, renderInfo.camForward);
-  sceneState.setView(renderInfo.viewMatrix);
-  sceneState.setProj(renderInfo.projMatrix);
-  sceneState.setLights(static_cast<uint32_t>(renderInfo.lights.size()), renderInfo.lights.data());
-  sceneState.submit(currentFrame);
-  assembleDrawItems(renderInfo);
-  skyPass.setCamera(renderInfo.camForward, renderInfo.camUp, renderInfo.verticalFOV, renderInfo.horizontalFOV);
-  skyPass.setSunPosition(glm::normalize(renderInfo.lights[0].pos));
+  updateScene(info);
+  transitionLayoutRender(frame->swapchainImg, frame->commandBuffer);
+  
+  shadowPass.execute(frame->commandBuffer, pipelineManager);
+  imageManager.sync(frame->commandBuffer, shadow, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+  skyPass.execute(frame->commandBuffer, pipelineManager);
+  meshPass.execute(frame->commandBuffer, pipelineManager);
 
-  vkResetFences(context->device, 1, &inFlightFences[currentFrame]);
-  vkResetCommandBuffer(commandBuffers[currentFrame], 0);
-  recordCommandBuffer(commandBuffers[currentFrame], imageIndex);
+  resolve(frame->commandBuffer, frame->swapchainImg);
 
-  VkSemaphore waitSemaphores[] = {imageAvailableSemaphores[currentFrame]};
-  VkPipelineStageFlags waitStages[] = {
-      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-  VkSemaphore signalSemaphores[] = {renderFinishedSemaphores[currentFrame]};
-
-  VkSubmitInfo submitInfo{};
-  submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submitInfo.waitSemaphoreCount = 1;
-  submitInfo.pWaitSemaphores = waitSemaphores;
-  submitInfo.pWaitDstStageMask = waitStages;
-  submitInfo.commandBufferCount = 1;
-  submitInfo.pCommandBuffers = &commandBuffers[currentFrame];
-  submitInfo.signalSemaphoreCount = 1;
-  submitInfo.pSignalSemaphores = signalSemaphores;
-
-  if (vkQueueSubmit(context->graphicsQueue, 1, &submitInfo,
-                    inFlightFences[currentFrame]) != VK_SUCCESS) {
-    throw std::runtime_error("failed to submit draw command buffer!");
-  }
-
-  VkSwapchainKHR swapChains[] = {swapchain->swapChain};
-
-  VkPresentInfoKHR presentInfo{};
-  presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-  presentInfo.waitSemaphoreCount = 1;
-  presentInfo.pWaitSemaphores = signalSemaphores;
-  presentInfo.swapchainCount = 1;
-  presentInfo.pSwapchains = swapChains;
-  presentInfo.pImageIndices = &imageIndex;
-  presentInfo.pResults = nullptr; // Optional
-
-  result = vkQueuePresentKHR(context->getPresentQueue(), &presentInfo);
-
-  if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR ||
-      window->framebufferResized) {
-    window->framebufferResized = false;
-    swapchain->recreateSwapChain();
-    imageManager.recreateSwapchain();
-  } else if (result != VK_SUCCESS) {
-    throw std::runtime_error("failed to present swap chain image!");
-  }
-
-  currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
+  scheduler.end(*frame);
+  
+  
 }
 
-void FrameManager::createSyncObjects() {
-  imageAvailableSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-  renderFinishedSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-  inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
+void FrameManager::updateScene(FrameRenderInfo& info) {
+  sceneState.setCamera(info.camPos, info.camUp, info.camForward);
+  sceneState.setView(info.viewMatrix);
+  sceneState.setProj(info.projMatrix);
+  sceneState.setLights(static_cast<uint32_t>(info.lights.size()), info.lights.data());
+  sceneState.submit(scheduler.currentFrame);
 
-  VkSemaphoreCreateInfo semaphoreInfo{};
-  semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-
-  VkFenceCreateInfo fenceInfo{};
-  fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-  fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-
-  for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-    if (vkCreateSemaphore(context->device, &semaphoreInfo, nullptr,
-                          &imageAvailableSemaphores[i]) != VK_SUCCESS ||
-        vkCreateSemaphore(context->device, &semaphoreInfo, nullptr,
-                          &renderFinishedSemaphores[i]) != VK_SUCCESS ||
-        vkCreateFence(context->device, &fenceInfo, nullptr,
-                      &inFlightFences[i]) != VK_SUCCESS) {
-      throw std::runtime_error("failed to create semaphores!");
-    }
-  }
+  // Doesn't really fit here but fine for now
+  assembleDrawItems(info);
+  skyPass.setCamera(info.camForward, info.camUp, info.verticalFOV, info.horizontalFOV);
+  skyPass.setSunPosition(glm::normalize(info.lights[0].pos));
 }
 
-void FrameManager::drawDrawItems(const std::vector<DrawItem> &items,
-                                 VkCommandBuffer commandBuffer,
-                                 uint32_t currentFrame) {
-  for (auto &item : items) {
-    // Just always rebind everything for now like a caveman
-    // Driver should probably make this a no-op but idk
-    VkDeviceSize offsets[] = {0};
-    // std::cout << item.meshBuffer
-    std::cout << "Item with " << item.descriptorSets.size()
-              << " descriptor sets\n";
-    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                      pipelineManager.pipeline(item.pipeline));
-    vkCmdBindVertexBuffers(commandBuffer, 0, 1, &item.meshBuffer, offsets);
-    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            pipelineManager.getPipelineLayout(item.pipeline), 0,
-                            item.descriptorSets.size(),
-                            item.descriptorSets.data(), 0, 0);
-    MeshPushConstant pushConstant{item.transform};
-    if (pipelineManager.pushConstantSizes[item.pipeline] != 0) {
-      vkCmdPushConstants(
-          commandBuffer, pipelineManager.getPipelineLayout(item.pipeline),
-          VK_SHADER_STAGE_VERTEX_BIT, 0,
-          pipelineManager.pushConstantSizes[item.pipeline], &pushConstant);
-    }
 
-    if (item.indexBuffer == nullptr) {
-      std::cout << "Drawing non-indexed\n" << item;
-      vkCmdDraw(commandBuffer, item.meshStopIndex - item.meshStartIndex + 1, 1,
-                item.meshStartIndex, 0);
-    } else {
-      vkCmdBindIndexBuffer(commandBuffer, item.indexBuffer, 0,
-                           VK_INDEX_TYPE_UINT32);
-      std::cout << "Start index " << item.meshStartIndex << "\n";
-      vkCmdDrawIndexed(commandBuffer,
-                       item.meshStopIndex - item.meshStartIndex + 1, 1,
-                       item.meshStartIndex, 0, 0);
-    }
-  }
-}
+
+
+
+
+
+
+
+
+
 
 void FrameManager::assembleDrawItems(FrameRenderInfo& renderInfo) {
   drawItems.clear();
@@ -256,8 +100,8 @@ void FrameManager::assembleDrawItems(FrameRenderInfo& renderInfo) {
   std::vector<VkDescriptorSet> descriptors(3);
   for(auto& obj : renderInfo.meshes) {
     const MeshResource &mesh = assetManager.getMesh(obj.mesh);
-    descriptors[0] = sceneState.getDescriptor(currentFrame);
-    descriptors[1] = assetManager.getDescriptors(mesh.texture)[currentFrame];
+    descriptors[0] = sceneState.getDescriptor(scheduler.currentFrame);
+    descriptors[1] = assetManager.getDescriptors(mesh.texture)[scheduler.currentFrame];
     descriptors[2] = shadowDescriptor;
     
     item.descriptorSets = descriptors;
@@ -279,20 +123,20 @@ void FrameManager::assembleDrawItems(FrameRenderInfo& renderInfo) {
     meshPass.addDrawItem(item);
   }
 
-  drawItems.append_range(fontRenderer.assembleDrawItems(renderInfo.texts, currentFrame));
+  drawItems.append_range(fontRenderer.assembleDrawItems(renderInfo.texts, scheduler.currentFrame));
 }
 
 
 // EVERYTHING BELOW IS FRAMEGRAPH LOGIC AND SHOULD BE ITS OWN CLASS ONE DAY
 
-void FrameManager::transitionLayoutPresent(uint32_t imageIndex) {
+void FrameManager::transitionLayoutPresent(VkImage img, VkCommandBuffer cb) {
   VkImageMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
   barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
   barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  barrier.image = swapchain->images[imageIndex];
+  barrier.image = img;
   barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   barrier.subresourceRange.baseMipLevel = 0;
   barrier.subresourceRange.levelCount = 1;
@@ -300,20 +144,20 @@ void FrameManager::transitionLayoutPresent(uint32_t imageIndex) {
   barrier.subresourceRange.layerCount = 1;
   barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 
-  vkCmdPipelineBarrier(commandBuffers[currentFrame],
+  vkCmdPipelineBarrier(cb,
                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0,
                        nullptr, 1, &barrier);
 }
 
-void FrameManager::transitionLayoutRender(uint32_t imageIndex) {
+void FrameManager::transitionLayoutRender(VkImage img, VkCommandBuffer cb) {
   VkImageMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
   barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  barrier.image = swapchain->images[imageIndex];
+  barrier.image = img;
   barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   barrier.subresourceRange.baseMipLevel = 0;
   barrier.subresourceRange.levelCount = 1;
@@ -321,14 +165,14 @@ void FrameManager::transitionLayoutRender(uint32_t imageIndex) {
   barrier.subresourceRange.layerCount = 1;
   barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 
-  vkCmdPipelineBarrier(commandBuffers[currentFrame],
+  vkCmdPipelineBarrier(cb,
                        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
                        nullptr, 0, nullptr, 1, &barrier);
 
 }
 
-void FrameManager::resolve(VkCommandBuffer cmd, uint32_t imageIndex) {
+void FrameManager::resolve(VkCommandBuffer cmd, VkImage img) {
   // Transition color image GENERAL -> TRANSFER_SRC_OPTIMAL
   VkImageMemoryBarrier2 colorBarrier{};
   colorBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
@@ -354,7 +198,7 @@ void FrameManager::resolve(VkCommandBuffer cmd, uint32_t imageIndex) {
   swapBarrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
   swapBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
   swapBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-  swapBarrier.image = swapchain->images[imageIndex];
+  swapBarrier.image = img;
   swapBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   swapBarrier.subresourceRange.baseMipLevel = 0;
   swapBarrier.subresourceRange.levelCount = 1;
@@ -384,7 +228,7 @@ void FrameManager::resolve(VkCommandBuffer cmd, uint32_t imageIndex) {
 
   vkCmdResolveImage(cmd, meshPass.getOutputImage(),
                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    swapchain->images[imageIndex],
+                    img,
                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
   VkImageMemoryBarrier2 colorRestoreBarrier{};
@@ -412,7 +256,7 @@ void FrameManager::resolve(VkCommandBuffer cmd, uint32_t imageIndex) {
   presentBarrier.dstAccessMask = VK_ACCESS_2_NONE;
   presentBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   presentBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-  presentBarrier.image = swapchain->images[imageIndex];
+  presentBarrier.image = img;
   presentBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   presentBarrier.subresourceRange.baseMipLevel = 0;
   presentBarrier.subresourceRange.levelCount = 1;
@@ -430,6 +274,7 @@ void FrameManager::resolve(VkCommandBuffer cmd, uint32_t imageIndex) {
 
 }
 
+// Unneccessary?
 void FrameManager::recreateSwapchain() {
   swapchain->recreateSwapChain();
   imageManager.recreateSwapchain();

@@ -1,6 +1,7 @@
 #include "DescriptorAllocator.h"
 #include <array>
 #include <vulkan/vulkan_core.h>
+#include "RendererLimits.h"
 
 void DescriptorAllocator::createDescriptorPool() {
   std::array<VkDescriptorPoolSize, 6> poolSizes{};
@@ -21,10 +22,10 @@ void DescriptorAllocator::createDescriptorPool() {
   poolSizes[3].descriptorCount = static_cast<uint32_t>(*MAX_FRAMES_IN_FLIGHT);
 
   // Shadow pass descriptors
-  poolSizes[4].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  poolSizes[4].descriptorCount = 10; // Make this into MAX_SHADOW_COUNT later
+  poolSizes[4].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  poolSizes[4].descriptorCount = RendererLimits::maxShadowMaps2D; // Make this into MAX_SHADOW_COUNT later
   poolSizes[5].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  poolSizes[5].descriptorCount = 10; // Make this into MAX_SHADOW_COUNT later
+  poolSizes[5].descriptorCount = RendererLimits::maxShadowMaps2D; // Make this into MAX_SHADOW_COUNT later
 
   VkDescriptorPoolCreateInfo poolInfo{};
   poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -119,13 +120,28 @@ void DescriptorAllocator::createMeshAndSamplerDescriptorSetLayout() {
 }
 
 void DescriptorAllocator::createShadowDescriptorSetLayout() {
-  VkDescriptorSetLayoutBinding shadowLayoutBinding{};
-  shadowLayoutBinding.binding = 0;
-  shadowLayoutBinding.descriptorCount = 1;
-  shadowLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  shadowLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  //VkDescriptorSetLayoutBinding shadowReadInfoLayoutBinding{};
+  //shadowReadInfoLayoutBinding.binding = 0;
+  //shadowReadInfoLayoutBinding.descriptorCount = RendererLimits::maxShadowMaps2D;
+  //shadowReadInfoLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  //shadowReadInfoLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
-  createDescriptorSetLayout({shadowLayoutBinding}, &layouts.shadows);
+  //VkDescriptorSetLayoutBinding shadowLayoutBinding{};
+  //shadowLayoutBinding.binding = 1;
+  //shadowLayoutBinding.descriptorCount = RendererLimits::maxShadowMaps2D;
+  //shadowLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  //shadowLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+  VkDescriptorSetLayoutBinding shadowBinding{};
+  shadowBinding.binding = 0;
+  shadowBinding.descriptorCount = 1;
+  shadowBinding.descriptorType =
+      VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  shadowBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+
+  createDescriptorSetLayout({shadowBinding}, &layouts.shadows);
+
+  //createDescriptorSetLayout({shadowReadInfoLayoutBinding, shadowLayoutBinding}, &layouts.shadows);
 }
 
   // void DescriptorAllocator::createMeshAndSamplerDescriptorSetLayout() {
