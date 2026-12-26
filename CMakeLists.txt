@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 4.5.1)
 project(Perseus)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -32,7 +32,8 @@ set(FONT_DIR ${CMAKE_BINARY_DIR}/assets/fonts)
 
 file(DOWNLOAD 
 https://github.com/google/fonts/raw/892dc85555606db5a08545c7874a4dc561d3ce50/apache/robotoslab/RobotoSlab%5Bwght%5D.ttf
-${FONT_DIR}/robotoslab.ttf)
+${FONT_DIR}/robotoslab.ttf
+     EXPECTED_HASH SHA256=786ae192477447d33c6672c3055fba7cbfe45184c9a79e77a14f15716ca05b16)
 
 # Shader compilation
 find_program(GLSLC glslc REQUIRED)
