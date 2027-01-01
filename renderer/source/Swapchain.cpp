@@ -133,12 +133,12 @@ void Swapchain::recreateSwapChain()
 
 void Swapchain::cleanupSwapChain()
 {
-	for (size_t i = 0; i < framebuffers.size(); i++) {
-		vkDestroyFramebuffer(context->device, framebuffers[i], nullptr);
+	for (auto & framebuffer : framebuffers) {
+		vkDestroyFramebuffer(context->device, framebuffer, nullptr);
 	}
 
-	for (size_t i = 0; i < imageViews.size(); i++) {
-		vkDestroyImageView(context->device, imageViews[i], nullptr);
+	for (auto & imageView : imageViews) {
+		vkDestroyImageView(context->device, imageView, nullptr);
 	}
 
 	vkDestroySwapchainKHR(context->device, swapChain, nullptr);
