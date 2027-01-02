@@ -14,12 +14,13 @@ struct SkyPassPushConstant {
 
 class SkyPass : public IRenderPass {
 public:
-  ImageManager& manager;
+  ImageManager& imageManager;
+  PipelineManager& pipelineManager;
   ImageHandle colorHandle;
   DrawItem item;
   SkyPassPushConstant skyInfo;
 
-  SkyPass(ImageManager& imageManager) : manager(imageManager) {}
+  SkyPass(ImageManager& iM, PipelineManager& pM) : imageManager(iM), pipelineManager(pM) {}
 
   void setAttachments(ImageHandle color) {
     colorHandle = color;
@@ -45,7 +46,7 @@ public:
   void prepare() override {}
 
   VkImage getOutputImage() const override {
-    return manager.getImg(colorHandle);
+    return imageManager.getImg(colorHandle);
   }
 
   void draw(VkCommandBuffer cmd, PipelineManager& pipelineManager) {
@@ -54,7 +55,7 @@ public:
     vkCmdDraw(cmd, 3, 1, 0, 0);
   }
 
-  void execute(VkCommandBuffer cmd, PipelineManager& pipelineManager) override {
+  void execute(VkCommandBuffer cmd) override {
     beginRendering(cmd);
     setViewportScissors(cmd);
     bindPipeline(cmd, pipelineManager);
@@ -63,13 +64,13 @@ public:
   }
 
   void beginRendering(VkCommandBuffer cmd) {
-    manager.sync(cmd, colorHandle,
+    imageManager.sync(cmd, colorHandle,
                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
 
     VkRenderingAttachmentInfo colorAttachmentInfo{};
     colorAttachmentInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    colorAttachmentInfo.imageView = manager.getView(colorHandle);
+    colorAttachmentInfo.imageView = imageManager.getView(colorHandle);
     colorAttachmentInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     colorAttachmentInfo.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     colorAttachmentInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -78,7 +79,7 @@ public:
     VkRenderingInfoKHR renderInfo{};
     renderInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO_KHR;
     renderInfo.renderArea.offset = {0, 0};
-    renderInfo.renderArea.extent = manager.swapExtent;
+    renderInfo.renderArea.extent = imageManager.swapExtent;
     renderInfo.layerCount = 1;
     renderInfo.colorAttachmentCount = 1;
     renderInfo.pColorAttachments = &colorAttachmentInfo;
@@ -90,8 +91,8 @@ public:
     VkViewport viewport{};
     viewport.x = 0.0f;
     viewport.y = 0.0f;
-    viewport.width = static_cast<float>(manager.swapExtent.width);
-    viewport.height = static_cast<float>(manager.swapExtent.height);
+    viewport.width = static_cast<float>(imageManager.swapExtent.width);
+    viewport.height = static_cast<float>(imageManager.swapExtent.height);
     viewport.minDepth = 0.0f;
     viewport.maxDepth = 1.0f;
 
@@ -99,7 +100,7 @@ public:
 
     VkRect2D scissor{};
     scissor.offset = {0, 0};
-    scissor.extent = manager.swapExtent;
+    scissor.extent = imageManager.swapExtent;
     vkCmdSetScissor(cmd, 0, 1, &scissor);
   }
 

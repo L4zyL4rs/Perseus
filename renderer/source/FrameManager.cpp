@@ -7,6 +7,7 @@
 #include <regex>
 #include <utility>
 #include <vulkan/vulkan_core.h>
+#include <print>
 
 FrameManager::FrameManager(Swapchain *s)
     : swapchain(s),
@@ -21,9 +22,9 @@ FrameManager::FrameManager(Swapchain *s)
       fontRenderer(context, &descriptorAllocator, &pipelineManager,
                    &assetManager, &scheduler.commandPool),
       imageManager(swapchain->imageManager),
-      meshPass(imageManager),
-      skyPass(imageManager),
-      shadowPass(imageManager),
+      skyPass(imageManager, pipelineManager),
+      shadowPass(imageManager, pipelineManager, assetManager, descriptorAllocator),
+      meshPass(imageManager, pipelineManager, assetManager, descriptorAllocator, shadowPass.outputs),
       sceneState(descriptorAllocator)
 {
   assetManager.createBuffers();
@@ -40,7 +41,6 @@ void FrameManager::cleanup() {
   pipelineManager.cleanup();
   objectManager.cleanup();
   fontRenderer.cleanup();
-  vkDestroySampler(context->device, shadowSampler, nullptr); 
 }
 
 void FrameManager::draw2(FrameRenderInfo& info) {
@@ -53,10 +53,10 @@ void FrameManager::draw2(FrameRenderInfo& info) {
   updateScene(info);
   transitionLayoutRender(frame->swapchainImg, frame->commandBuffer);
   
-  shadowPass.execute(frame->commandBuffer, pipelineManager);
+  shadowPass.execute(*frame, info, sceneState);
   imageManager.sync(frame->commandBuffer, shadow, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-  skyPass.execute(frame->commandBuffer, pipelineManager);
-  meshPass.execute(frame->commandBuffer, pipelineManager);
+  skyPass.execute(frame->commandBuffer);
+  meshPass.execute(*frame, info, sceneState);
 
   resolve(frame->commandBuffer, frame->swapchainImg);
 
@@ -65,6 +65,7 @@ void FrameManager::draw2(FrameRenderInfo& info) {
   
 }
 
+// TODO: Move into FrameRenderInfo
 void FrameManager::updateScene(FrameRenderInfo& info) {
   sceneState.setCamera(info.camPos, info.camUp, info.camForward);
   sceneState.setView(info.viewMatrix);
@@ -72,8 +73,6 @@ void FrameManager::updateScene(FrameRenderInfo& info) {
   sceneState.setLights(static_cast<uint32_t>(info.lights.size()), info.lights.data());
   sceneState.submit(scheduler.currentFrame);
 
-  // Doesn't really fit here but fine for now
-  assembleDrawItems(info);
   skyPass.setCamera(info.camForward, info.camUp, info.verticalFOV, info.horizontalFOV);
   skyPass.setSunPosition(glm::normalize(info.lights[0].pos));
 }
@@ -89,42 +88,42 @@ void FrameManager::updateScene(FrameRenderInfo& info) {
 
 
 
-void FrameManager::assembleDrawItems(FrameRenderInfo& renderInfo) {
-  drawItems.clear();
-  meshPass.clearDrawItems();
-  shadowPass.clearDrawItems();
-  DrawItem item;
-  const VkBuffer &vertexBuffer = assetManager.getVertexBuffer();
-  const VkBuffer &indexBuffer = assetManager.getIndexBuffer();
-
-  std::vector<VkDescriptorSet> descriptors(3);
-  for(auto& obj : renderInfo.meshes) {
-    const MeshResource &mesh = assetManager.getMesh(obj.mesh);
-    descriptors[0] = sceneState.getDescriptor(scheduler.currentFrame);
-    descriptors[1] = assetManager.getDescriptors(mesh.texture)[scheduler.currentFrame];
-    descriptors[2] = shadowDescriptor;
-    
-    item.descriptorSets = descriptors;
-    item.transform = obj.transform;
-    item.indexBuffer = indexBuffer;
-    item.meshBuffer = vertexBuffer;
-    item.meshStartIndex = mesh.start;
-    item.meshStopIndex = mesh.end;
-    item.sortKey = 0;
-
-    if(obj.flags.castsShadow) {
-      DrawItem shadowItem = item;
-      shadowItem.pipeline = PipelineType::Depth;
-      shadowItem.descriptorSets = {descriptors[0]};
-      shadowPass.addDrawItem(shadowItem);
-    }
-    
-    item.pipeline = PipelineType::Mesh;
-    meshPass.addDrawItem(item);
-  }
-
-  drawItems.append_range(fontRenderer.assembleDrawItems(renderInfo.texts, scheduler.currentFrame));
-}
+//void FrameManager::assembleDrawItems(FrameRenderInfo& renderInfo) {
+//  drawItems.clear();
+//  meshPass.clearDrawItems();
+//  shadowPass.clearDrawItems();
+//  DrawItem item;
+//  const VkBuffer &vertexBuffer = assetManager.getVertexBuffer();
+//  const VkBuffer &indexBuffer = assetManager.getIndexBuffer();
+//
+//  std::vector<VkDescriptorSet> descriptors(3);
+//  for(auto& obj : renderInfo.meshes) {
+//    const MeshResource &mesh = assetManager.getMesh(obj.mesh);
+//    descriptors[0] = sceneState.getDescriptor(scheduler.currentFrame);
+//    descriptors[1] = assetManager.getDescriptors(mesh.texture)[scheduler.currentFrame];
+//    descriptors[2] = shadowDescriptor;
+//    
+//    item.descriptorSets = descriptors;
+//    item.transform = obj.transform;
+//    item.indexBuffer = indexBuffer;
+//    item.meshBuffer = vertexBuffer;
+//    item.meshStartIndex = mesh.start;
+//    item.meshStopIndex = mesh.end;
+//    item.sortKey = 0;
+//
+//    if(obj.flags.castsShadow) {
+//      DrawItem shadowItem = item;
+//      shadowItem.pipeline = PipelineType::Depth;
+//      shadowItem.descriptorSets = {descriptors[0]};
+//      shadowPass.addDrawItem(shadowItem);
+//    }
+//    
+//    item.pipeline = PipelineType::Mesh;
+//    meshPass.addDrawItem(item);
+//  }
+//
+//  drawItems.append_range(fontRenderer.assembleDrawItems(renderInfo.texts, scheduler.currentFrame));
+//}
 
 
 // EVERYTHING BELOW IS FRAMEGRAPH LOGIC AND SHOULD BE ITS OWN CLASS ONE DAY
@@ -297,65 +296,12 @@ void FrameManager::setupSkypassPipeline() {
   builder.build();
 }
 
-void FrameManager::setupShadowpassPipeline() {
-  PipelineBuilder builder;
-  builder.setDefaults(&pipelineManager, PipelineType::Depth);
-  builder.setPipelineDebugLabel("Depth Pipeline");
-  builder.addVertShader("assets/shaders/shadowVert.spv");
-  builder.enablePushConstants(sizeof(MeshPushConstant), VK_SHADER_STAGE_VERTEX_BIT);
-  builder.addDescriptor(descriptorAllocator.layouts.camera);
-  builder.setVertexFormat(Vertex::getBindingDescription(), Vertex::getAttributeDescriptions());
-  builder.enableDepthWrite();
-  builder.setAttachmentFormats(0, nullptr, VK_FORMAT_UNDEFINED, VulkanHelper::findDepthFormat(context->physicalDevice));
-  builder.setSampleCount(VK_SAMPLE_COUNT_1_BIT);
-  builder.build();
-}
 
-void FrameManager::setupShadowDescriptor(ImageHandle shadowMap) {
-  VkSamplerCreateInfo info{};
-  info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-  info.magFilter = VK_FILTER_LINEAR;
-  info.minFilter = VK_FILTER_LINEAR;
-  info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-
-  info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-  info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-  info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-  info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;  // No shadow outside of map
-
-  info.anisotropyEnable = VK_FALSE;
-  info.compareEnable = VK_TRUE;
-  info.compareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
-  info.minLod = 0.0f;
-  info.maxLod = 0.0f;
-  vkCreateSampler(context->device, &info, nullptr, &shadowSampler);
-
-  descriptorAllocator.allocate(descriptorAllocator.layouts.shadows, &shadowDescriptor, 1, "Shadow descriptor");
-  
-  VkDescriptorImageInfo imageInfo{};
-  imageInfo.sampler = shadowSampler;
-  imageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-  imageInfo.imageView = imageManager.getView(shadowMap);
-
-  VkWriteDescriptorSet write{};
-  write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  write.dstSet = shadowDescriptor;
-  write.dstBinding = 0;
-  write.descriptorCount = 1;
-  write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  write.pImageInfo = &imageInfo;
-
-  vkUpdateDescriptorSets(context->device, 1, &write, 0, nullptr);
-}
 
 void FrameManager::setupRenderpasses() {
   ImageHandle color = imageManager.allocate(ImageUsageType::ColorImage, "Color image");
   ImageHandle depth = imageManager.allocate(ImageUsageType::DepthImage, "Depth image");
-  shadow = imageManager.allocate(ImageUsageType::ShadowMap, "Shadow map");
-  setupShadowDescriptor(shadow);
   setupSkypassPipeline();
-  setupShadowpassPipeline();
   skyPass.setAttachments(color);
-  shadowPass.setAttachments(shadow);
   meshPass.setAttachments(color, depth);
 }

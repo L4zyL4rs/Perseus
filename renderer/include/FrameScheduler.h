@@ -12,11 +12,13 @@ class FrameScheduler {
   public:
   FrameScheduler(RenderContext& r, Swapchain& s, ImageManager& i) : ctx(r), swapchain(s), imageManager(i), commandPool(&ctx) {
     createFrameSlots();
+    createSemaphores();
   }
   RenderContext& ctx;
   Swapchain& swapchain;
   ImageManager& imageManager;
   CommandPool commandPool;
+  std::vector<VkSemaphore> semaphoreFinished;
   uint32_t currentFrame{};
   uint32_t MAX_FRAMES_IN_FLIGHT = 2; // TODO: Not make this local
   std::vector<FrameInfo> frameSlots;
@@ -76,7 +78,7 @@ class FrameScheduler {
     VkSemaphore waitSemaphores[] = {frame.available};
     VkPipelineStageFlags waitStages[] = {
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-    VkSemaphore signalSemaphores[] = {frame.finished};
+    VkSemaphore signalSemaphores[] = {semaphoreFinished[frame.swapchainImgIndex]};
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -111,35 +113,56 @@ class FrameScheduler {
       ctx.window->framebufferResized = false;
       swapchain.recreateSwapChain();
       imageManager.recreateSwapchain();
+      destroySemaphores();
+      createSemaphores();
     } else if (result != VK_SUCCESS) {
       throw std::runtime_error("failed to present swap chain image!");
     }
     currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
   }
 
+  void createSemaphores() {
+    semaphoreFinished.resize(swapchain.images.size());
+    
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    for(auto& semaphore : semaphoreFinished) {
+      if(vkCreateSemaphore(ctx.device, &semaphoreInfo, nullptr,
+                          &semaphore) != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create semaphore!");
+      }
+    }
+  }
+
+  void destroySemaphores() {
+    for(auto& semaphore : semaphoreFinished) {
+      vkDestroySemaphore(ctx.device, semaphore, nullptr);
+    }
+    semaphoreFinished.clear();
+  }
 
   void createFrameSlots() {
     frameSlots.resize(MAX_FRAMES_IN_FLIGHT);
     for(auto& slot : frameSlots) {
       createCommandBuffer(slot);
-      createSyncObject(slot);
+      createFrameSyncObjects(slot);
     }
   }
-  void createSyncObject(FrameInfo& slot) {
+  void createFrameSyncObjects(FrameInfo& slot) {
     VkSemaphoreCreateInfo semaphoreInfo{};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    if(vkCreateSemaphore(ctx.device, &semaphoreInfo, nullptr,
+                        &slot.available) != VK_SUCCESS) {
+      throw std::runtime_error("Failed to create semaphore!");
+    }
 
     VkFenceCreateInfo fenceInfo{};
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
-    if (vkCreateSemaphore(ctx.device, &semaphoreInfo, nullptr,
-                          &slot.available) != VK_SUCCESS ||
-        vkCreateSemaphore(ctx.device, &semaphoreInfo, nullptr,
-                          &slot.finished) != VK_SUCCESS ||
-        vkCreateFence(ctx.device, &fenceInfo, nullptr,
-                      &slot.inFlightFence) != VK_SUCCESS) {
-      throw std::runtime_error("failed to create semaphores!");
+    if (vkCreateFence(ctx.device, &fenceInfo, nullptr,
+        &slot.inFlightFence) != VK_SUCCESS) {
+      throw std::runtime_error("failed to create fence!");
     }
   }
 

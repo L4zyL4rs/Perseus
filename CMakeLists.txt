@@ -19,12 +19,12 @@ add_subdirectory(renderer)
 
 file(COPY
     ${CMAKE_SOURCE_DIR}/assets/models
-    DESTINATION ${CMAKE_BINARY_DIR}
+    DESTINATION ${CMAKE_BINARY_DIR}/assets
 )
 
 file(COPY
     ${CMAKE_SOURCE_DIR}/assets/textures
-    DESTINATION ${CMAKE_BINARY_DIR}
+    DESTINATION ${CMAKE_BINARY_DIR}/assets
 )
 
 file(MAKE_DIRECTORY ${FONT_DIR})
@@ -75,7 +75,7 @@ foreach(SHADER ${SHADER_SOURCES})
         VERBATIM
     )
 
-    list(APPEND SHADER_OUTPUTS ${SPV})
+    list(APPEND SHADER_OUTPUTS ${SPIRV_OUTPUT})
 endforeach()
 
 add_custom_target(Shaders ALL DEPENDS ${SHADER_OUTPUTS})

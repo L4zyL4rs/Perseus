@@ -8,8 +8,7 @@ struct FrameInfo {
   VkCommandBuffer commandBuffer;
   VkImage swapchainImg;
   uint32_t swapchainImgIndex;
-  VkSemaphore available;
-  VkSemaphore finished;
   VkFence inFlightFence;
+  VkSemaphore available{};
 };
 

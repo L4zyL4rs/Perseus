@@ -5,7 +5,7 @@ struct LightSource {
     vec4 col;
     mat4 lightView;
     mat4 lightProj;
-    uint hasShadowMap;
+    int shadowMapIndex;
 };
 
 layout(binding = 0) uniform GlobalUniformBufferObject {
@@ -24,8 +24,8 @@ layout(location = 1) in vec2 fragTexCoord;
 layout(location = 2) in vec4 fragNormal;
 layout(location = 3) in vec4 fragPos;
 
-layout(set = 1, binding = 1) uniform sampler2D texSampler;
-layout(set = 2, binding = 0) uniform sampler2DShadow shadowMap;
+layout(set = 1, binding = 0) uniform sampler2DShadow shadowMap;
+layout(set = 2, binding = 1) uniform sampler2D texSampler;
 
 layout(push_constant) uniform constants {
     mat4 transform;
@@ -65,7 +65,7 @@ void main() {
     for(int i = 0; i < uboGlobal.lightCount.x; i++) {
         LightSource light = uboGlobal.lightSources[i];
         float shadow = 0.0f;
-        if(light.hasShadowMap != 0u) {
+        if(light.shadowMapIndex >= 0) {
           vec4 lightClip = light.lightProj * light.lightView * fragPos;
           vec3 lightNdc = lightClip.xyz / lightClip.w;
           shadow = smoothShadow(lightNdc);

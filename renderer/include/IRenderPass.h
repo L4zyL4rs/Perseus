@@ -1,4 +1,5 @@
 #pragma once
+#include "FrameRenderInfo.h"
 #include "DrawItemAssembler.h"
 #include "ImageManager.h"
 #include <vulkan/vulkan_core.h>
@@ -13,8 +14,7 @@ public:
 
   virtual VkImage getOutputImage() const { return nullptr; }
 
-  virtual void execute(VkCommandBuffer cmd,
-                       PipelineManager &pipelineManager) = 0;
+  virtual void execute(VkCommandBuffer cmd) = 0;
 
   inline void drawDrawItem(VkCommandBuffer cmd, const DrawItem& item,
                             PipelineManager &pipelineManager) {

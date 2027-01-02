@@ -22,7 +22,7 @@ public:
   glm::vec4 col{};
   glm::mat4 view{1.0f};
   glm::mat4 proj{1.0f};
-  uint32_t hasShadowmap = 0u;
+  int32_t shadowMapIndex = -1;  // Reference to renderer internals maybe not optimal
 };
 
 

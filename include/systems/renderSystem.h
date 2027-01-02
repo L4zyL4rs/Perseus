@@ -57,7 +57,6 @@ public:
                 "text", frameManager.assetManager.loadFont(robotoslab, 30),
                 glm::vec2(0, 0), glm::vec4(1))));
     LightSource light4({5, 5, 5, 0}, {1, 1, 1, 0.17});
-    light4.hasShadowmap = 1u;
     cmd.emplace_back(ecs::EntityBuilder(entityManager).with(light4));
     LightSource light1({10, 0, 0, 0}, {0, 1, 0, 0.61});
     cmd.emplace_back(ecs::EntityBuilder(entityManager).with(light1));

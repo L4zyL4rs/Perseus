@@ -101,17 +101,25 @@ public:
 
     const FontResource& getFont(FontHandle handle);
 
-    const MeshResource& getMesh(MeshHandle handle);
+    const MeshResource& getMesh(MeshHandle handle) const;
 
+    //TODO: Introduce easy lookup from MeshHandle too
+    //      Requires better Handle system, maybe through
+    //      enum class MeshHandle : uint16_t
+    //      std::to_underlying(handle)
+    //
+    //      Or better: Typed handle class, so I can
+    //      struct MeshTag{};
+    //      using MeshHandle = Handle<MeshTag>;
     const std::vector<VkDescriptorSet>& getDescriptors(TextureHandle handle) const;
 
     void createBuffers();
 
     void cleanup();
 
-    const VkBuffer& getIndexBuffer();
+    const VkBuffer& getIndexBuffer() const;
 
-    const VkBuffer& getVertexBuffer();
+    const VkBuffer& getVertexBuffer() const;
 
 private:
     RenderContext* context{};

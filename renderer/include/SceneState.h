@@ -17,6 +17,7 @@ struct SceneStateUBO {
 // Make this something like a generator for the global descriptor set that sets
 // up camera, light, whatever
 class SceneState {
+public:
   SceneStateUBO ubo;
   std::vector<VkDescriptorSet> descriptors{};
   std::vector<VkBuffer> buffers{};
@@ -25,7 +26,6 @@ class SceneState {
   DescriptorAllocator &descriptorAllocator;
   uint32_t &MAX_FRAMES_IN_FLIGHT;
 
-public:
   SceneState(DescriptorAllocator &da)
       : descriptorAllocator(da),
         MAX_FRAMES_IN_FLIGHT(*descriptorAllocator.MAX_FRAMES_IN_FLIGHT) {

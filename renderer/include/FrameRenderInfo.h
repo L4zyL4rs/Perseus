@@ -1,8 +1,8 @@
+#pragma once
 #include <unordered_map>
 #include <vector>
 #include <stdint.h>
 #include "AssetManager.h"
-#include "DrawItemAssembler.h"
 #include "RenderInstance.h"
 #include "Light.h"
 

@@ -23,16 +23,14 @@ public:
     ObjectManager objectManager;
     FontRenderer fontRenderer;
     ImageManager& imageManager;
-    MeshPass meshPass;
     SkyPass skyPass;
     ShadowPass shadowPass;
+    MeshPass meshPass;
     std::vector<DrawItem> drawItems;
     std::thread physicsThread{};
     std::atomic<bool> MAIN_LOOP_RUNNING = false;
     SceneState sceneState;
-    VkSampler shadowSampler{};
     ImageHandle shadow{};
-    VkDescriptorSet shadowDescriptor{};
 
     FrameManager(Swapchain* s);
     void cleanup();
@@ -52,6 +50,6 @@ private:
     void recreateSwapchain();
     void updateScene(FrameRenderInfo& info);
     void setupRenderpasses();
-    void assembleDrawItems(FrameRenderInfo& renderInfo);
+    //void assembleDrawItems(FrameRenderInfo& renderInfo);
     void setupShadowDescriptor(ImageHandle shadowMap);
 };
